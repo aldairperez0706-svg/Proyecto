@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title> Resultados – Monitoreo de Humedad y Sequía</title>
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <!-- DataTables -->
+  <link rel="stylesheet" href="https://cdn.datatables.net/1.13.6/css/jquery.dataTables.min.css"/>
+  <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+  <script src="https://cdn.datatables.net/1.13.6/js/jquery.dataTables.min.js"></script>
+  <!-- Leaflet -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    :root {
+      --bg: #0f172a;          /* slate-900 */
+      --card: #111827;        /* gray-900 */
+      --text: #e5e7eb;        /* gray-200 */
+      --muted: #9ca3af;       /* gray-400 */
+      --accent: #22d3ee;      /* cyan-400 */
+      --ok: #22c55e;          /* green-500 */
+      --warn: #f59e0b;        /* amber-500 */
+      --danger: #ef4444;      /* red-500 */
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial;
+    }
+    header {
+      padding: 24px; border-bottom: 1px solid #1f2937; /* gray-800 */
+      display: flex; flex-wrap: wrap; gap: 16px; align-items: center; justify-content: space-between;
+    }
+    header h1 { margin: 0; font-size: 20px; font-weight: 700; }
+    header .sub { color: var(--muted); font-size: 14px; }
+    .container { padding: 20px; }
+    .grid { display: grid; gap: 16px; }
+    @media (min-width: 1024px) {
+      .grid.cols-4 { grid-template-columns: repeat(4, 1fr); }
+      .grid.cols-2 { grid-template-columns: repeat(2, 1fr); }
+      .grid.cols-3 { grid-template-columns: repeat(3, 1fr); }
+    }
+    .card {
+      background: var(--card); border: 1px solid #1f2937; /* gray-800 */
+      border-radius: 16px; padding: 16px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.2);
+    }
+    .kpi { display: flex; flex-direction: column; gap: 6px; }
+    .kpi .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+    .kpi .value { font-size: 26px; font-weight: 700; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; }
+    select, input[type="date"] {
+      background: #0b1220; color: var(--text); border: 1px solid #1f2937; border-radius: 10px;
+      padding: 8px 10px; outline: none;
+    }
+    .filters { display: flex; flex-wrap: wrap; gap: 10px; }
+    #map { width: 100%; height: 360px; border-radius: 10px; }
+    table.dataTable thead th { color: var(--text); }
+    table.dataTable { color: var(--text); }
+    .dt-container .dataTables_filter input { color: var(--text); background: #0b1220; border: 1px solid #1f2937; }
+    .badge { padding: 4px 8px; border-radius: 999px; font-size: 12px; }
+    .b-ok { background: rgba(34,197,94,.15); border: 1px solid rgba(34,197,94,.35); }
+    .b-warn { background: rgba(245,158,11,.15); border: 1px solid rgba(245,158,11,.35); }
+    .b-danger { background: rgba(239,68,68,.15); border: 1px solid rgba(239,68,68,.35); }
+    footer { text-align:center; color: var(--muted); font-size: 12px; padding: 12px; }
+    .hr { height: 1px; background: #1f2937; margin: 8px 0 16px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>🌱 Resultados – Monitoreo de Humedad y Sequía</h1>
+      <div class="sub">Datos-Resultados obtenidos (50 lecturas) • Actualizado: ahora</div>
+    </div>
+    <div class="filters">
+      <select id="fCultivo"><option value="">Todos los cultivos</option></select>
+      <select id="fEstado"><option value="">Todos los estados</option></select>
+      <select id="fAlerta"><option value="">Todas las alertas</option></select>
+      <select id="fSistema"><option value="">Todos los sistemas</option></select>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="grid cols-4">
+      <div class="card kpi"><div class="label">Promedio Humedad</div><div class="value" id="kpiHum">—</div></div>
+      <div class="card kpi"><div class="label">Promedio Temperatura</div><div class="value" id="kpiTemp">—</div></div>
+      <div class="card kpi"><div class="label">Estado más frecuente</div><div class="value" id="kpiEstado">—</div></div>
+      <div class="card kpi"><div class="label">Sensores con batería &lt; 30%</div><div class="value" id="kpiBat">—</div></div>
+    </div>
+
+    <div class="grid cols-2" style="margin-top:16px;">
+      <div class="card"><canvas id="chartHumedad"></canvas></div>
+      <div class="card"><canvas id="chartTemp"></canvas></div>
+    </div>
+
+    <div class="grid cols-3" style="margin-top:16px;">
+      <div class="card"><canvas id="chartEstados"></canvas></div>
+      <div class="card"><canvas id="chartAlertas"></canvas></div>
+      <div class="card"><canvas id="chartBateria"></canvas></div>
+    </div>
+
+    <div class="grid cols-2" style="margin-top:16px;">
+      <div class="card">
+        <h3 style="margin-top:0">📍 Mapa de sensores</h3>
+        <div id="map"></div>
+      </div>
+      <div class="card">
+        <h3 style="margin-top:0">📄 Registros</h3>
+        <table id="tabla" class="display" style="width:100%">
+          <thead>
+            <tr>
+              <th>SensorID</th>
+              <th>FechaHora</th>
+              <th>Cultivo</th>
+              <th>Etapa</th>
+              <th>Humedad</th>
+              <th>Temperatura</th>
+              <th>Estado</th>
+              <th>Alerta</th>
+              <th>Acción</th>
+              <th>Sistema</th>
+              <th>Batería</th>
+              <th>Persona</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <footer>Instituto Superior Tecnológico LENDAN • 2025-09-04</footer>
+
+  <script>
+    // ====== Embebemos los datos reales ======
+    const DATA = [{"_id": "68b0e88da3d07d4ac6ba8efd", "SensorID": "SENSOR-001", "FechaHora": "2025-08-22T08:43:39Z", "Temperatura": 21, "Humedad": 804, "Estado": "Seco", "Alerta": "AlertaRiego", "Accion": "ActivarRiego", "Sistema": "Manual", "SensorEncendido": true, "Cultivo": "Maíz", "EtapaCultivo": "Cosecha", "PersonaCargo": "Maria Perez", "Ubicacion": {"lat": -0.25, "lon": -78.45}, "Bateria": 45, "lat": -0.25, "lon": -78.45}, {"_id": "68b0e88da3d07d4ac6ba8efe", "SensorID": "SENSOR-002", "FechaHora": "2025-08-10T05:08:45Z", "Temperatura": 12, "Humedad": 621, "Estado": "SemiSeco", "Alerta": "Advertencia", "Accion": "ActivarRiego", "Sistema": "Automatico", "SensorEncendido": false, "Cultivo": "Capulí", "EtapaCultivo": "Siembra", "PersonaCargo": "Juan Osorio", "Ubicacion": {"lat": -0.3, "lon": -78.48}, "Bateria": 11, "lat": -0.3, "lon": -78.48}, {"_id": "68b0e88da3d07d4ac6ba8eff", "SensorID": "SENSOR-003", "FechaHora": "2025-08-06T23:42:09Z", "Temperatura": 19, "Humedad": 578, "Estado": "PuntoMedio", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Papas", "EtapaCultivo": "Crecimiento", "PersonaCargo": "Mario Mendoza", "Ubicacion": {"lat": -0.22, "lon": -78.51}, "Bateria": 43, "lat": -0.22, "lon": -78.51}, {"_id": "68b0e88da3d07d4ac6ba8f00", "SensorID": "SENSOR-004", "FechaHora": "2025-08-22T04:52:33Z", "Temperatura": 15, "Humedad": 993, "Estado": "MuySeco", "Alerta": "CriticoRiego", "Accion": "ActivarRiegoUrgente", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Papas", "EtapaCultivo": "Cosecha", "PersonaCargo": "Adrian Sigcha", "Ubicacion": {"lat": -0.3, "lon": -78.48}, "Bateria": 39, "lat": -0.3, "lon": -78.48}, {"_id": "68b0e88da3d07d4ac6ba8f01", "SensorID": "SENSOR-005", "FechaHora": "2025-08-06T18:42:32Z", "Temperatura": 32, "Humedad": 53, "Estado": "MuyHumedo", "Alerta": "AltaHumedad", "Accion": "DetenerRiego", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Papas", "EtapaCultivo": "Crecimiento", "PersonaCargo": "Jerson Flores", "Ubicacion": {"lat": -0.2, "lon": -78.5}, "Bateria": 58, "lat": -0.2, "lon": -78.5}, {"_id": "68b0e88da3d07d4ac6ba8f02", "SensorID": "SENSOR-006", "FechaHora": "2025-08-16T14:47:35Z", "Temperatura": 24, "Humedad": 433, "Estado": "SemiHumedo", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Manual", "SensorEncendido": true, "Cultivo": "Capulí", "EtapaCultivo": "Crecimiento", "PersonaCargo": "Erika Quesada", "Ubicacion": {"lat": -0.22, "lon": -78.51}, "Bateria": 28, "lat": -0.22, "lon": -78.51}, {"_id": "68b0e88da3d07d4ac6ba8f03", "SensorID": "SENSOR-007", "FechaHora": "2025-08-20T21:23:22Z", "Temperatura": 28, "Humedad": 834, "Estado": "Seco", "Alerta": "AlertaRiego", "Accion": "ActivarRiego", "Sistema": "Automatico", "SensorEncendido": false, "Cultivo": "Mora", "EtapaCultivo": "Crecimiento", "PersonaCargo": "Oscar Fuentes", "Ubicacion": {"lat": -0.22, "lon": -78.51}, "Bateria": 51, "lat": -0.22, "lon": -78.51}, {"_id": "68b0e88da3d07d4ac6ba8f04", "SensorID": "SENSOR-008", "FechaHora": "2025-08-29T20:11:25Z", "Temperatura": 31, "Humedad": 808, "Estado": "Seco", "Alerta": "AlertaRiego", "Accion": "ActivarRiego", "Sistema": "Automatico", "SensorEncendido": true, "Cultivo": "Mora", "EtapaCultivo": "Floración", "PersonaCargo": "Henry Tamayo", "Ubicacion": {"lat": -0.25, "lon": -78.45}, "Bateria": 12, "lat": -0.25, "lon": -78.45}, {"_id": "68b0e88da3d07d4ac6ba8f05", "SensorID": "SENSOR-009", "FechaHora": "2025-08-13T09:57:29Z", "Temperatura": 16, "Humedad": 939, "Estado": "MuySeco", "Alerta": "CriticoRiego", "Accion": "ActivarRiegoUrgente", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Mora", "EtapaCultivo": "Siembra", "PersonaCargo": "Carmen Flores", "Ubicacion": {"lat": -0.2, "lon": -78.5}, "Bateria": 87, "lat": -0.2, "lon": -78.5}, {"_id": "68b0e88da3d07d4ac6ba8f06", "SensorID": "SENSOR-010", "FechaHora": "2025-08-11T12:27:14Z", "Temperatura": 11, "Humedad": 586, "Estado": "PuntoMedio", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Capulí", "EtapaCultivo": "Siembra", "PersonaCargo": "Manuel Perez", "Ubicacion": {"lat": -0.2, "lon": -78.5}, "Bateria": 92, "lat": -0.2, "lon": -78.5}, {"_id": "68b0e88da3d07d4ac6ba8f07", "SensorID": "SENSOR-011", "FechaHora": "2025-08-11T01:24:08Z", "Temperatura": 22, "Humedad": 335, "Estado": "Humedo", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Manual", "SensorEncendido": true, "Cultivo": "Papas", "EtapaCultivo": "Crecimiento", "PersonaCargo": "Olga Llumiquinga", "Ubicacion": {"lat": -0.18, "lon": -78.49}, "Bateria": 11, "lat": -0.18, "lon": -78.49}, {"_id": "68b0e88da3d07d4ac6ba8f08", "SensorID": "SENSOR-012", "FechaHora": "2025-08-20T22:20:49Z", "Temperatura": 26, "Humedad": 733, "Estado": "Seco", "Alerta": "AlertaRiego", "Accion": "ActivarRiego", "Sistema": "Automatico", "SensorEncendido": true, "Cultivo": "Capulí", "EtapaCultivo": "Floración", "PersonaCargo": "Fabian Ruiz", "Ubicacion": {"lat": -0.3, "lon": -78.48}, "Bateria": 97, "lat": -0.3, "lon": -78.48}, {"_id": "68b0e88da3d07d4ac6ba8f09", "SensorID": "SENSOR-013", "FechaHora": "2025-08-22T14:50:16Z", "Temperatura": 14, "Humedad": 277, "Estado": "Humedo", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Maíz", "EtapaCultivo": "Siembra", "PersonaCargo": "Antoni Umatambo", "Ubicacion": {"lat": -0.25, "lon": -78.45}, "Bateria": 33, "lat": -0.25, "lon": -78.45}, {"_id": "68b0e88da3d07d4ac6ba8f0a", "SensorID": "SENSOR-014", "FechaHora": "2025-08-29T17:49:59Z", "Temperatura": 16, "Humedad": 65, "Estado": "MuyHumedo", "Alerta": "AltaHumedad", "Accion": "DetenerRiego", "Sistema": "Automatico", "SensorEncendido": true, "Cultivo": "Papas", "EtapaCultivo": "Floración", "PersonaCargo": "Kevin Achote", "Ubicacion": {"lat": -0.3, "lon": -78.48}, "Bateria": 42, "lat": -0.3, "lon": -78.48}, {"_id": "68b0e88da3d07d4ac6ba8f0b", "SensorID": "SENSOR-015", "FechaHora": "2025-08-17T03:55:40Z", "Temperatura": 35, "Humedad": 931, "Estado": "MuySeco", "Alerta": "CriticoRiego", "Accion": "ActivarRiegoUrgente", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Maíz", "EtapaCultivo": "Crecimiento", "PersonaCargo": "Andres Salas", "Ubicacion": {"lat": -0.25, "lon": -78.45}, "Bateria": 90, "lat": -0.25, "lon": -78.45}, {"_id": "68b0e88da3d07d4ac6ba8f0c", "SensorID": "SENSOR-016", "FechaHora": "2025-08-23T10:46:07Z", "Temperatura": 24, "Humedad": 864, "Estado": "Seco", "Alerta": "AlertaRiego", "Accion": "ActivarRiego", "Sistema": "Manual", "SensorEncendido": true, "Cultivo": "Maíz", "EtapaCultivo": "Floración", "PersonaCargo": "Francisco Urrutia", "Ubicacion": {"lat": -0.18, "lon": -78.49}, "Bateria": 18, "lat": -0.18, "lon": -78.49}, {"_id": "68b0e88da3d07d4ac6ba8f0d", "SensorID": "SENSOR-017", "FechaHora": "2025-08-14T09:14:27Z", "Temperatura": 29, "Humedad": 504, "Estado": "PuntoMedio", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Manual", "SensorEncendido": true, "Cultivo": "Mora", "EtapaCultivo": "Crecimiento", "PersonaCargo": "Anderson Moscoso", "Ubicacion": {"lat": -0.25, "lon": -78.45}, "Bateria": 32, "lat": -0.25, "lon": -78.45}, {"_id": "68b0e88da3d07d4ac6ba8f0e", "SensorID": "SENSOR-018", "FechaHora": "2025-08-16T20:31:38Z", "Temperatura": 29, "Humedad": 847, "Estado": "Seco", "Alerta": "AlertaRiego", "Accion": "ActivarRiego", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Maíz", "EtapaCultivo": "Cosecha", "PersonaCargo": "Javier Mendoza", "Ubicacion": {"lat": -0.3, "lon": -78.48}, "Bateria": 37, "lat": -0.3, "lon": -78.48}, {"_id": "68b0e88da3d07d4ac6ba8f0f", "SensorID": "SENSOR-019", "FechaHora": "2025-08-13T00:25:35Z", "Temperatura": 27, "Humedad": 37, "Estado": "MuyHumedo", "Alerta": "AltaHumedad", "Accion": "DetenerRiego", "Sistema": "Manual", "SensorEncendido": true, "Cultivo": "Mora", "EtapaCultivo": "Floración", "PersonaCargo": "Adolfo Morales", "Ubicacion": {"lat": -0.3, "lon": -78.48}, "Bateria": 92, "lat": -0.3, "lon": -78.48}, {"_id": "68b0e88da3d07d4ac6ba8f10", "SensorID": "SENSOR-020", "FechaHora": "2025-08-13T10:46:37Z", "Temperatura": 32, "Humedad": 898, "Estado": "Seco", "Alerta": "AlertaRiego", "Accion": "ActivarRiego", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Papas", "EtapaCultivo": "Siembra", "PersonaCargo": "Veronica Gualotuña", "Ubicacion": {"lat": -0.22, "lon": -78.51}, "Bateria": 55, "lat": -0.22, "lon": -78.51}, {"_id": "68b0e88da3d07d4ac6ba8f11", "SensorID": "SENSOR-021", "FechaHora": "2025-08-21T14:07:27Z", "Temperatura": 11, "Humedad": 485, "Estado": "SemiHumedo", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Automatico", "SensorEncendido": true, "Cultivo": "Papas", "EtapaCultivo": "Floración", "PersonaCargo": "Rodrigo Quishpe", "Ubicacion": {"lat": -0.3, "lon": -78.48}, "Bateria": 67, "lat": -0.3, "lon": -78.48}, {"_id": "68b0e88da3d07d4ac6ba8f12", "SensorID": "SENSOR-022", "FechaHora": "2025-08-09T01:43:53Z", "Temperatura": 11, "Humedad": 146, "Estado": "MuyHumedo", "Alerta": "AltaHumedad", "Accion": "DetenerRiego", "Sistema": "Automatico", "SensorEncendido": false, "Cultivo": "Maíz", "EtapaCultivo": "Crecimiento", "PersonaCargo": "Elkin Guaman", "Ubicacion": {"lat": -0.3, "lon": -78.48}, "Bateria": 65, "lat": -0.3, "lon": -78.48}, {"_id": "68b0e88da3d07d4ac6ba8f13", "SensorID": "SENSOR-023", "FechaHora": "2025-08-14T03:47:53Z", "Temperatura": 26, "Humedad": 434, "Estado": "SemiHumedo", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Capulí", "EtapaCultivo": "Floración", "PersonaCargo": "Cielo Flores", "Ubicacion": {"lat": -0.3, "lon": -78.48}, "Bateria": 39, "lat": -0.3, "lon": -78.48}, {"_id": "68b0e88da3d07d4ac6ba8f14", "SensorID": "SENSOR-024", "FechaHora": "2025-08-16T17:31:25Z", "Temperatura": 12, "Humedad": 725, "Estado": "Seco", "Alerta": "AlertaRiego", "Accion": "ActivarRiego", "Sistema": "Automatico", "SensorEncendido": false, "Cultivo": "Melloco", "EtapaCultivo": "Cosecha", "PersonaCargo": "Ezequiel Montenegro", "Ubicacion": {"lat": -0.25, "lon": -78.45}, "Bateria": 17, "lat": -0.25, "lon": -78.45}, {"_id": "68b0e88da3d07d4ac6ba8f15", "SensorID": "SENSOR-025", "FechaHora": "2025-08-17T05:03:46Z", "Temperatura": 27, "Humedad": 773, "Estado": "Seco", "Alerta": "AlertaRiego", "Accion": "ActivarRiego", "Sistema": "Automatico", "SensorEncendido": false, "Cultivo": "Papas", "EtapaCultivo": "Floración", "PersonaCargo": "Miller Cajas", "Ubicacion": {"lat": -0.2, "lon": -78.5}, "Bateria": 16, "lat": -0.2, "lon": -78.5}, {"_id": "68b0e88da3d07d4ac6ba8f16", "SensorID": "SENSOR-026", "FechaHora": "2025-08-24T10:31:21Z", "Temperatura": 33, "Humedad": 499, "Estado": "SemiHumedo", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Capulí", "EtapaCultivo": "Crecimiento", "PersonaCargo": "Roberto Quiñones", "Ubicacion": {"lat": -0.22, "lon": -78.51}, "Bateria": 29, "lat": -0.22, "lon": -78.51}, {"_id": "68b0e88da3d07d4ac6ba8f17", "SensorID": "SENSOR-027", "FechaHora": "2025-08-23T03:25:34Z", "Temperatura": 34, "Humedad": 903, "Estado": "MuySeco", "Alerta": "CriticoRiego", "Accion": "ActivarRiegoUrgente", "Sistema": "Manual", "SensorEncendido": true, "Cultivo": "Papas", "EtapaCultivo": "Floración", "PersonaCargo": "Angelica Caizatoa", "Ubicacion": {"lat": -0.25, "lon": -78.45}, "Bateria": 66, "lat": -0.25, "lon": -78.45}, {"_id": "68b0e88da3d07d4ac6ba8f18", "SensorID": "SENSOR-028", "FechaHora": "2025-08-20T07:59:31Z", "Temperatura": 12, "Humedad": 568, "Estado": "PuntoMedio", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Manual", "SensorEncendido": true, "Cultivo": "Mora", "EtapaCultivo": "Cosecha", "PersonaCargo": "German Puentes", "Ubicacion": {"lat": -0.2, "lon": -78.5}, "Bateria": 40, "lat": -0.2, "lon": -78.5}, {"_id": "68b0e88da3d07d4ac6ba8f19", "SensorID": "SENSOR-029", "FechaHora": "2025-08-05T14:05:49Z", "Temperatura": 15, "Humedad": 60, "Estado": "MuyHumedo", "Alerta": "AltaHumedad", "Accion": "DetenerRiego", "Sistema": "Automatico", "SensorEncendido": true, "Cultivo": "Papas", "EtapaCultivo": "Siembra", "PersonaCargo": "Bryan Nipas", "Ubicacion": {"lat": -0.2, "lon": -78.5}, "Bateria": 82, "lat": -0.2, "lon": -78.5}, {"_id": "68b0e88da3d07d4ac6ba8f1a", "SensorID": "SENSOR-030", "FechaHora": "2025-08-22T06:31:51Z", "Temperatura": 26, "Humedad": 632, "Estado": "SemiSeco", "Alerta": "Advertencia", "Accion": "ActivarRiego", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Maíz", "EtapaCultivo": "Siembra", "PersonaCargo": "Ariel Arias", "Ubicacion": {"lat": -0.2, "lon": -78.5}, "Bateria": 16, "lat": -0.2, "lon": -78.5}, {"_id": "68b0e88da3d07d4ac6ba8f1b", "SensorID": "SENSOR-031", "FechaHora": "2025-08-22T05:20:32Z", "Temperatura": 32, "Humedad": 412, "Estado": "SemiHumedo", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Melloco", "EtapaCultivo": "Siembra", "PersonaCargo": "Sebastian Payasco", "Ubicacion": {"lat": -0.25, "lon": -78.45}, "Bateria": 34, "lat": -0.25, "lon": -78.45}, {"_id": "68b0e88da3d07d4ac6ba8f1c", "SensorID": "SENSOR-032", "FechaHora": "2025-08-15T10:31:52Z", "Temperatura": 19, "Humedad": 83, "Estado": "MuyHumedo", "Alerta": "AltaHumedad", "Accion": "DetenerRiego", "Sistema": "Automatico", "SensorEncendido": true, "Cultivo": "Capulí", "EtapaCultivo": "Siembra", "PersonaCargo": "Sebastian Mosquera", "Ubicacion": {"lat": -0.18, "lon": -78.49}, "Bateria": 79, "lat": -0.18, "lon": -78.49}, {"_id": "68b0e88da3d07d4ac6ba8f1d", "SensorID": "SENSOR-033", "FechaHora": "2025-08-13T16:25:48Z", "Temperatura": 17, "Humedad": 231, "Estado": "Humedo", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Automatico", "SensorEncendido": false, "Cultivo": "Maíz", "EtapaCultivo": "Cosecha", "PersonaCargo": "Paola Villacis", "Ubicacion": {"lat": -0.18, "lon": -78.49}, "Bateria": 12, "lat": -0.18, "lon": -78.49}, {"_id": "68b0e88da3d07d4ac6ba8f1e", "SensorID": "SENSOR-034", "FechaHora": "2025-08-19T04:11:40Z", "Temperatura": 13, "Humedad": 963, "Estado": "MuySeco", "Alerta": "CriticoRiego", "Accion": "ActivarRiegoUrgente", "Sistema": "Automatico", "SensorEncendido": true, "Cultivo": "Capulí", "EtapaCultivo": "Siembra", "PersonaCargo": "Ariel Puertas", "Ubicacion": {"lat": -0.22, "lon": -78.51}, "Bateria": 29, "lat": -0.22, "lon": -78.51}, {"_id": "68b0e88da3d07d4ac6ba8f1f", "SensorID": "SENSOR-035", "FechaHora": "2025-08-20T18:41:45Z", "Temperatura": 22, "Humedad": 653, "Estado": "SemiSeco", "Alerta": "Advertencia", "Accion": "ActivarRiego", "Sistema": "Manual", "SensorEncendido": true, "Cultivo": "Melloco", "EtapaCultivo": "Floración", "PersonaCargo": "Byron Toalombo", "Ubicacion": {"lat": -0.22, "lon": -78.51}, "Bateria": 29, "lat": -0.22, "lon": -78.51}, {"_id": "68b0e88da3d07d4ac6ba8f20", "SensorID": "SENSOR-036", "FechaHora": "2025-08-23T22:26:47Z", "Temperatura": 29, "Humedad": 732, "Estado": "Seco", "Alerta": "AlertaRiego", "Accion": "ActivarRiego", "Sistema": "Automatico", "SensorEncendido": true, "Cultivo": "Papas", "EtapaCultivo": "Cosecha", "PersonaCargo": "Kerly Guerrero", "Ubicacion": {"lat": -0.3, "lon": -78.48}, "Bateria": 76, "lat": -0.3, "lon": -78.48}, {"_id": "68b0e88da3d07d4ac6ba8f21", "SensorID": "SENSOR-037", "FechaHora": "2025-08-18T03:07:59Z", "Temperatura": 25, "Humedad": 163, "Estado": "MuyHumedo", "Alerta": "AltaHumedad", "Accion": "DetenerRiego", "Sistema": "Manual", "SensorEncendido": true, "Cultivo": "Mora", "EtapaCultivo": "Siembra", "PersonaCargo": "Romario Villanueva", "Ubicacion": {"lat": -0.22, "lon": -78.51}, "Bateria": 27, "lat": -0.22, "lon": -78.51}, {"_id": "68b0e88da3d07d4ac6ba8f22", "SensorID": "SENSOR-038", "FechaHora": "2025-08-05T05:56:10Z", "Temperatura": 27, "Humedad": 495, "Estado": "SemiHumedo", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Automatico", "SensorEncendido": true, "Cultivo": "Capulí", "EtapaCultivo": "Crecimiento", "PersonaCargo": "Iker Alcivar", "Ubicacion": {"lat": -0.2, "lon": -78.5}, "Bateria": 73, "lat": -0.2, "lon": -78.5}, {"_id": "68b0e88da3d07d4ac6ba8f23", "SensorID": "SENSOR-039", "FechaHora": "2025-08-22T23:31:24Z", "Temperatura": 13, "Humedad": 912, "Estado": "MuySeco", "Alerta": "CriticoRiego", "Accion": "ActivarRiegoUrgente", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Maíz", "EtapaCultivo": "Siembra", "PersonaCargo": "Roldan Ulco", "Ubicacion": {"lat": -0.3, "lon": -78.48}, "Bateria": 35, "lat": -0.3, "lon": -78.48}, {"_id": "68b0e88da3d07d4ac6ba8f24", "SensorID": "SENSOR-040", "FechaHora": "2025-08-10T10:16:38Z", "Temperatura": 15, "Humedad": 924, "Estado": "MuySeco", "Alerta": "CriticoRiego", "Accion": "ActivarRiegoUrgente", "Sistema": "Manual", "SensorEncendido": true, "Cultivo": "Papas", "EtapaCultivo": "Siembra", "PersonaCargo": "Tania Paz", "Ubicacion": {"lat": -0.3, "lon": -78.48}, "Bateria": 30, "lat": -0.3, "lon": -78.48}, {"_id": "68b0e88da3d07d4ac6ba8f25", "SensorID": "SENSOR-041", "FechaHora": "2025-08-05T01:22:52Z", "Temperatura": 30, "Humedad": 182, "Estado": "MuyHumedo", "Alerta": "AltaHumedad", "Accion": "DetenerRiego", "Sistema": "Manual", "SensorEncendido": false, "Cultivo": "Mora", "EtapaCultivo": "Floración", "PersonaCargo": "Katerine Poma", "Ubicacion": {"lat": -0.22, "lon": -78.51}, "Bateria": 95, "lat": -0.22, "lon": -78.51}, {"_id": "68b0e88da3d07d4ac6ba8f26", "SensorID": "SENSOR-042", "FechaHora": "2025-08-22T18:27:00Z", "Temperatura": 34, "Humedad": 640, "Estado": "SemiSeco", "Alerta": "Advertencia", "Accion": "ActivarRiego", "Sistema": "Automatico", "SensorEncendido": false, "Cultivo": "Mora", "EtapaCultivo": "Siembra", "PersonaCargo": "Genesis Perez", "Ubicacion": {"lat": -0.22, "lon": -78.51}, "Bateria": 85, "lat": -0.22, "lon": -78.51}, {"_id": "68b0e88da3d07d4ac6ba8f27", "SensorID": "SENSOR-043", "FechaHora": "2025-08-11T19:59:25Z", "Temperatura": 21, "Humedad": 759, "Estado": "Seco", "Alerta": "AlertaRiego", "Accion": "ActivarRiego", "Sistema": "Automatico", "SensorEncendido": true, "Cultivo": "Papas", "EtapaCultivo": "Crecimiento", "PersonaCargo": "Melany Chiguano", "Ubicacion": {"lat": -0.22, "lon": -78.51}, "Bateria": 59, "lat": -0.22, "lon": -78.51}, {"_id": "68b0e88da3d07d4ac6ba8f28", "SensorID": "SENSOR-044", "FechaHora": "2025-08-28T03:45:15Z", "Temperatura": 15, "Humedad": 922, "Estado": "MuySeco", "Alerta": "CriticoRiego", "Accion": "ActivarRiegoUrgente", "Sistema": "Automatico", "SensorEncendido": false, "Cultivo": "Melloco", "EtapaCultivo": "Cosecha", "PersonaCargo": "Miguel Herrera", "Ubicacion": {"lat": -0.3, "lon": -78.48}, "Bateria": 72, "lat": -0.3, "lon": -78.48}, {"_id": "68b0e88da3d07d4ac6ba8f29", "SensorID": "SENSOR-045", "FechaHora": "2025-08-23T02:16:27Z", "Temperatura": 24, "Humedad": 593, "Estado": "PuntoMedio", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Manual", "SensorEncendido": true, "Cultivo": "Papas", "EtapaCultivo": "Cosecha", "PersonaCargo": "Maciel Peñafiel", "Ubicacion": {"lat": -0.2, "lon": -78.5}, "Bateria": 71, "lat": -0.2, "lon": -78.5}, {"_id": "68b0e88da3d07d4ac6ba8f2a", "SensorID": "SENSOR-046", "FechaHora": "2025-08-09T21:18:45Z", "Temperatura": 20, "Humedad": 638, "Estado": "SemiSeco", "Alerta": "Advertencia", "Accion": "ActivarRiego", "Sistema": "Automatico", "SensorEncendido": true, "Cultivo": "Melloco", "EtapaCultivo": "Floración", "PersonaCargo": "Fernanda Morales", "Ubicacion": {"lat": -0.18, "lon": -78.49}, "Bateria": 70, "lat": -0.18, "lon": -78.49}, {"_id": "68b0e88da3d07d4ac6ba8f2b", "SensorID": "SENSOR-047", "FechaHora": "2025-08-24T21:10:04Z", "Temperatura": 17, "Humedad": 369, "Estado": "Humedo", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Automatico", "SensorEncendido": false, "Cultivo": "Capulí", "EtapaCultivo": "Cosecha", "PersonaCargo": "Thomas Loachamin", "Ubicacion": {"lat": -0.3, "lon": -78.48}, "Bateria": 72, "lat": -0.3, "lon": -78.48}, {"_id": "68b0e88da3d07d4ac6ba8f2c", "SensorID": "SENSOR-048", "FechaHora": "2025-08-30T16:11:29Z", "Temperatura": 19, "Humedad": 61, "Estado": "MuyHumedo", "Alerta": "AltaHumedad", "Accion": "DetenerRiego", "Sistema": "Automatico", "SensorEncendido": true, "Cultivo": "Maíz", "EtapaCultivo": "Siembra", "PersonaCargo": "Mia Coral", "Ubicacion": {"lat": -0.2, "lon": -78.5}, "Bateria": 72, "lat": -0.2, "lon": -78.5}, {"_id": "68b0e88da3d07d4ac6ba8f2d", "SensorID": "SENSOR-049", "FechaHora": "2025-08-10T09:27:20Z", "Temperatura": 30, "Humedad": 538, "Estado": "PuntoMedio", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Manual", "SensorEncendido": true, "Cultivo": "Papas", "EtapaCultivo": "Siembra", "PersonaCargo": "Mathias Vargas", "Ubicacion": {"lat": -0.18, "lon": -78.49}, "Bateria": 67, "lat": -0.18, "lon": -78.49}, {"_id": "68b0e88da3d07d4ac6ba8f2e", "SensorID": "SENSOR-050", "FechaHora": "2025-08-30T23:29:41Z", "Temperatura": 14, "Humedad": 214, "Estado": "Humedo", "Alerta": "Ninguna", "Accion": "Ninguna", "Sistema": "Automatico", "SensorEncendido": false, "Cultivo": "Maíz", "EtapaCultivo": "Crecimiento", "PersonaCargo": "Alex Lindoro", "Ubicacion": {"lat": -0.2, "lon": -78.5}, "Bateria": 98, "lat": -0.2, "lon": -78.5}];
+
+    // ====== Utilidades ======
+    const fmtPct = (v) => (v ?? 0).toFixed(1).replace(".", ",");
+    const by = (key) => (a,b) => a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0;
+    const uniq = (arr) => Array.from(new Set(arr));
+    const sum = (arr) => arr.reduce((a,b)=>a+(+b||0),0);
+    const avg = (arr) => arr.length ? (sum(arr)/arr.length) : 0;
+
+    // ====== Estado global de filtros ======
+    const state = { cultivo: "", estado: "", alerta: "", sistema: "" };
+
+    // ====== Preparar opciones de filtros ======
+    function initFilters() {
+      const cultivos = uniq(DATA.map(d=>d.Cultivo).filter(Boolean)).sort();
+      const estados  = uniq(DATA.map(d=>d.Estado).filter(Boolean)).sort();
+      const alertas  = uniq(DATA.map(d=>d.Alerta).filter(Boolean)).sort();
+      const sistemas = uniq(DATA.map(d=>d.Sistema).filter(Boolean)).sort();
+
+      const addOpts = (sel, opts) => opts.forEach(v => sel.insertAdjacentHTML('beforeend', `<option value="${v}">${v}</option>`));
+
+      addOpts(document.getElementById('fCultivo'), cultivos);
+      addOpts(document.getElementById('fEstado'), estados);
+      addOpts(document.getElementById('fAlerta'), alertas);
+      addOpts(document.getElementById('fSistema'), sistemas);
+
+      ['fCultivo','fEstado','fAlerta','fSistema'].forEach(id => {
+        document.getElementById(id).addEventListener('change', () => {
+          state.cultivo = document.getElementById('fCultivo').value;
+          state.estado  = document.getElementById('fEstado').value;
+          state.alerta  = document.getElementById('fAlerta').value;
+          state.sistema = document.getElementById('fSistema').value;
+          renderAll();
+        });
+      });
+    }
+
+    // ====== Filtrado ======
+    const applyFilters = () => DATA.filter(d =>
+      (!state.cultivo || d.Cultivo === state.cultivo) &&
+      (!state.estado  || d.Estado  === state.estado) &&
+      (!state.alerta  || d.Alerta  === state.alerta) &&
+      (!state.sistema || d.Sistema === state.sistema)
+    );
+
+    // ====== KPIs ======
+    function renderKPIs(rows) {
+      const hum = rows.map(d => +d.Humedad || 0);
+      const tmp = rows.map(d => +d.Temperatura || 0);
+      const promHum = avg(hum);
+      const promTmp = avg(tmp);
+      document.getElementById('kpiHum').textContent  = `${promHum.toFixed(1)}`;
+      document.getElementById('kpiTemp').textContent = `${promTmp.toFixed(1)}°C`;
+
+      const freqEstado = rows.reduce((acc, d) => (acc[d.Estado]=(acc[d.Estado]||0)+1, acc), {});
+      const estadoTop = Object.entries(freqEstado).sort((a,b)=>b[1]-a[1])[0]?.[0] || "—";
+      document.getElementById('kpiEstado').textContent = estadoTop;
+
+      const lowBat = rows.filter(d => (+d.Bateria||0) < 30).length;
+      document.getElementById('kpiBat').textContent = lowBat;
+    }
+
+    // ====== Gráficos (instancias) ======
+    let chHum, chTemp, chEstados, chAlertas, chBat;
+
+    function makeChart(ctx, cfg) {
+      if (ctx._chart) ctx._chart.destroy();
+      ctx._chart = new Chart(ctx, cfg);
+      return ctx._chart;
+    }
+
+    function renderCharts(rows) {
+      const sorted = rows.slice().sort(by("FechaHora"));
+      const labels = sorted.map(d => new Date(d.FechaHora).toLocaleString());
+      const hum = sorted.map(d => +d.Humedad || 0);
+      const tmp = sorted.map(d => +d.Temperatura || 0);
+
+      chHum = makeChart(document.getElementById('chartHumedad'), {
+        type: 'line',
+        data: { labels, datasets: [{ label: 'Humedad', data: hum, fill: true }] },
+        options: { responsive: true, plugins: { legend: { display: true } } }
+      });
+
+      chTemp = makeChart(document.getElementById('chartTemp'), {
+        type: 'bar',
+        data: { labels, datasets: [{ label: 'Temperatura (°C)', data: tmp }] },
+        options: { responsive: true, plugins: { legend: { display: true } } }
+      });
+
+      const byEstado = Object.entries(rows.reduce((a,d)=> (a[d.Estado]=(a[d.Estado]||0)+1, a), {})).sort((a,b)=>b[1]-a[1]);
+      chEstados = makeChart(document.getElementById('chartEstados'), {
+        type: 'bar',
+        data: { labels: byEstado.map(x=>x[0]), datasets: [{ label: 'Estados', data: byEstado.map(x=>x[1]) }] },
+        options: { indexAxis: 'y' }
+      });
+
+      const byAlerta = Object.entries(rows.reduce((a,d)=> (a[d.Alerta]=(a[d.Alerta]||0)+1, a), {})).sort((a,b)=>b[1]-a[1]);
+      chAlertas = makeChart(document.getElementById('chartAlertas'), {
+        type: 'bar',
+        data: { labels: byAlerta.map(x=>x[0]), datasets: [{ label: 'Alertas', data: byAlerta.map(x=>x[1]) }] }
+      });
+
+      const byBat = rows.slice().sort((a,b)=> (+a.Bateria||0) - (+b.Bateria||0));
+      chBat = makeChart(document.getElementById('chartBateria'), {
+        type: 'bar',
+        data: { labels: byBat.map(d=>d.SensorID), datasets: [{ label: 'Batería (%)', data: byBat.map(d=>+d.Bateria||0) }] },
+        options: { indexAxis: 'y' }
+      });
+    }
+
+    // ====== Mapa ======
+    let map, markers = [];
+    function renderMap(rows) {
+      if (!map) {
+        map = L.map('map').setView([rows[0]?.lat || 0, rows[0]?.lon || 0], 8);
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+          attribution: '&copy; OpenStreetMap'
+        }).addTo(map);
+      }
+      // limpiar marcadores
+      markers.forEach(m => map.removeLayer(m));
+      markers = [];
+
+      rows.forEach(d => {
+        if (typeof d.lat === 'number' && typeof d.lon === 'number') {
+          const marker = L.marker([d.lat, d.lon]).addTo(map)
+            .bindPopup(`<b>${d.SensorID}</b><br/>
+                        Cultivo: ${d.Cultivo}<br/>
+                        Estado: ${d.Estado}<br/>
+                        Humedad: ${d.Humedad}<br/>
+                        Temp: ${d.Temperatura}°C<br/>
+                        Batería: ${d.Bateria}%`);
+          markers.push(marker);
+        }
+      });
+
+      // ajustar vista al conjunto
+      const coords = rows.filter(d => typeof d.lat==='number' && typeof d.lon==='number').map(d => [d.lat, d.lon]);
+      if (coords.length) {
+        const group = new L.featureGroup(markers);
+        map.fitBounds(group.getBounds().pad(0.3));
+      }
+    }
+
+    // ====== Tabla ======
+    let dt;
+    function renderTable(rows) {
+      const tbody = document.querySelector('#tabla tbody');
+      tbody.innerHTML = '';
+      rows.forEach(d => {
+        const tr = document.createElement('tr');
+        const cells = [
+          d.SensorID, d.FechaHora, d.Cultivo, d.EtapaCultivo,
+          d.Humedad, d.Temperatura, d.Estado, d.Alerta, d.Accion,
+          d.Sistema, d.Bateria, d.PersonaCargo
+        ];
+        cells.forEach(c => {
+          const td = document.createElement('td');
+          td.textContent = c==null ? '' : c;
+          tr.appendChild(td);
+        });
+        tbody.appendChild(tr);
+      });
+
+      if (dt) { dt.destroy(); }
+      dt = new $.fn.dataTable.Buttons;
+      $('#tabla').DataTable({
+        pageLength: 10,
+        destroy: true
+      });
+    }
+
+    // ====== Render principal ======
+    function renderAll() {
+      const rows = applyFilters();
+      renderKPIs(rows);
+      renderCharts(rows);
+      renderMap(rows);
+      renderTable(rows);
+    }
+
+    // Init
+    initFilters();
+    renderAll();
+  </script>
+</body>
+</html>
